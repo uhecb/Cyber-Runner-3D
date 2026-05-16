@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cyber Runner 3D - Pro Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #020617; font-family: 'Inter', sans-serif; touch-action: manipulation; }
+        canvas { display: block; }
+        .font-game { font-family: 'Orbitron', sans-serif; }
+        .neon-text-cyan { text-shadow: 0 0 10px #22d3ee, 0 0 20px #22d3ee; }
+        .btn-neon {
+            background: linear-gradient(135deg, #0ea5e9 0%, #22d3ee 100%);
+            box-shadow: 0 4px 15px rgba(34, 211, 238, 0.4);
+            transition: all 0.2s;
+            cursor: pointer;
+        }
+        .btn-neon:active { transform: scale(0.95); }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 10; }
+        .interactive { pointer-events: auto; }
+        .hidden { display: none !important; }
+        .blur-overlay { backdrop-filter: blur(8px); background-color: rgba(2, 6, 23, 0.7); }
+        
+        /* 警告アニメーション */
+        @keyframes flash {
+            0%, 100% { opacity: 0; }
+            50% { opacity: 1; }
+        }
+        .warning-flash { animation: flash 0.5s ease-in-out infinite; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container" class="relative w-full h-screen overflow-hidden">
+        <div id="ui-layer">
+            <!-- HUD -->
+            <div id="hud" class="absolute top-8 left-1/2 -translate-x-1/2 text-cyan-400 font-game text-2xl drop-shadow-lg opacity-0 transition-opacity duration-500 flex flex-col items-center">
+                <div>SCORE: <span id="current-score">0</span> / 1000</div>
+                <div id="jump-status" class="text-xs mt-1 text-cyan-500/70 uppercase tracking-tighter text-center">A/D to Move, Space to Jump</div>
+                <div class="text-sm mt-2 text-pink-400 uppercase tracking-widest">View Change: <span id="camera-timer">10</span>s</div>
+                <!-- 左右回避警告 -->
+                <div id="dodge-warning" class="hidden warning-flash mt-4 text-red-500 text-xl font-bold bg-black/40 px-4 py-1 rounded border border-red-500">DODGE! TOO TALL!</div>
+            </div>
+
+            <!-- Controls (Right Side) -->
+            <div class="absolute top-8 right-8 flex flex-col gap-4">
+                <button id="pause-btn" class="interactive p-4 bg-slate-900/60 backdrop-blur-md rounded-full border border-white/20 text-white hover:bg-white/10 transition-all opacity-0 pointer-events-none">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                </button>
+                <button id="free-cam-btn" class="interactive hidden p-4 bg-slate-900/60 backdrop-blur-md rounded-full border border-yellow-500/30 text-yellow-400 hover:bg-yellow-500/20 transition-all">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+            </div>
+
+            <!-- Start Screen -->
+            <div id="start-screen" class="interactive flex flex-col items-center p-10 bg-slate-900/60 backdrop-blur-xl rounded-3xl border border-cyan-500/30 text-center max-w-sm mx-4">
+                <h1 class="font-game text-4xl text-cyan-400 mb-6 neon-text-cyan tracking-tighter">CYBER RUNNER 3D</h1>
+                <p class="text-slate-300 mb-8 leading-relaxed">
+                    A/Dキーで左右回避！<br>
+                    <span class="text-red-400 font-bold">大きな壁は左右に避けて！</span><br>
+                    500点で2段ジャンプ解放！
+                </p>
+                <button id="start-btn" class="btn-neon text-slate-900 font-bold py-4 px-12 rounded-full text-lg tracking-widest uppercase">Start Mission</button>
+                <p class="text-slate-500 mt-6 text-sm">Space / A / D / Mouse</p>
+            </div>
+
+            <!-- Pause Screen -->
+            <div id="pause-screen" class="hidden interactive blur-overlay fixed inset-0 flex flex-col items-center justify-center z-50">
+                <h2 class="font-game text-4xl text-white mb-10 tracking-widest">PAUSED</h2>
+                <div class="flex flex-col gap-4 w-64">
+                    <button id="resume-btn" class="btn-neon text-slate-900 font-bold py-4 px-8 rounded-xl text-lg tracking-widest uppercase">Resume</button>
+                    <button id="pause-to-title-btn" class="bg-slate-800 text-white font-bold py-4 px-8 rounded-xl text-lg tracking-widest uppercase hover:bg-slate-700 transition-colors">Quit to Title</button>
+                </div>
+            </div>
+
+            <!-- Game Over Screen -->
+            <div id="game-over-screen" class="hidden interactive flex flex-col items-center p-10 bg-slate-900/80 backdrop-blur-xl rounded-3xl border border-pink-500/30 text-center max-w-sm mx-4">
+                <h2 class="font-game text-3xl text-pink-500 mb-2">SYSTEM ERROR</h2>
+                <div class="text-6xl font-game text-white mb-8" id="final-score">0</div>
+                <button id="restart-btn" class="btn-neon text-slate-900 font-bold py-4 px-12 rounded-full text-lg tracking-widest uppercase">Restart</button>
+            </div>
+
+            <!-- Game Clear Screen -->
+            <div id="clear-screen" class="hidden interactive flex flex-col items-center p-10 bg-slate-900/80 backdrop-blur-xl rounded-3xl border border-green-500/30 text-center max-w-sm mx-4">
+                <h2 class="font-game text-3xl text-green-400 mb-2">MISSION CLEAR</h2>
+                <p class="text-slate-400 mb-6">サイバー空間を完全に制御した。<br>「自由視点ボタン」が解放されました！</p>
+                <div class="text-6xl font-game text-white mb-8">1000</div>
+                <button id="back-to-title-btn" class="btn-neon text-slate-900 font-bold py-4 px-12 rounded-full text-lg tracking-widest uppercase">Title</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let scene, camera, renderer, player, road, roadSecondary, playerShadow;
+        let leftLeg, rightLeg, leftArm, rightArm;
+        let obstacles = [];
+        let gameState = 'START';
+        let score = 0;
+        let speed = 0.45;
+        let frame = 0;
+        let playerVelocityY = 0;
+        let isJumping = false;
+        let jumpCount = 0;
+        let doubleJumpUnlocked = false;
+        let hasClearedOnce = false; 
+        let isFreeCam = false;
+
+        const GRAVITY = -0.018;
+        const JUMP_FORCE = 0.42;
+        const TARGET_SCORE = 1000;
+        const LATERAL_SPEED = 0.18;
+        const ROAD_WIDTH = 4.5;
+
+        // Mouse/Touch for FreeCam
+        let mouseX = 0, mouseY = 0;
+        let isDragging = false;
+
+        const keys = { a: false, d: false, ArrowLeft: false, ArrowRight: false };
+
+        let cameraTimerCount = 0;
+        const CAMERA_CHANGE_INTERVAL = 600; 
+        let currentViewIndex = 0;
+        let targetCameraPos = new THREE.Vector3();
+        let targetLookAt = new THREE.Vector3();
+        let currentLookAt = new THREE.Vector3();
+
+        // 真横のカメラを除外したリスト
+        const cameraPresets = [
+            { pos: { x: 12, y: 14, z: 12 }, look: { x: 0, y: 2, z: -10 } },    // 0: 右後ろ見下ろし
+            { pos: { x: 0, y: 5, z: -25 }, look: { x: 0, y: 1.5, z: 10 } },   // 1: 正面
+            { pos: { x: 0, y: 35, z: 5 }, look: { x: 0, y: 0, z: 0 } },       // 2: 真上
+            { pos: { x: 18, y: 10, z: 30 }, look: { x: 0, y: 2, z: -10 } },   // 3: 後方俯瞰
+            { pos: { x: -15, y: 18, z: 15 }, look: { x: 0, y: 0, z: -5 } },   // 4: 左後ろ高角
+            { pos: { x: 15, y: 8, z: -35 }, look: { x: 0, y: 2, z: 10 } },    // 5: 前方低角
+            { pos: { x: -28, y: 8, z: -15 }, look: { x: 0, y: 2, z: 5 } },    // 6: 左前方
+            { pos: { x: 0, y: 12, z: 30 }, look: { x: 0, y: 1, z: -15 } }     // 7: 後方ロング
+        ];
+
+        const JUMP_SOUND_URL = 'https://raw.githubusercontent.com/uhecb/game-1/main/jamp%20sound.mp3';
+        let jumpSound = new Audio(JUMP_SOUND_URL);
+
+        // UI elements
+        let startScreen, pauseScreen, gameOverScreen, clearScreen, hud, currentScoreElement, finalScoreElement, cameraTimerElement, pauseBtn, freeCamBtn, jumpStatusElement, dodgeWarning;
+
+        function init() {
+            startScreen = document.getElementById('start-screen');
+            pauseScreen = document.getElementById('pause-screen');
+            gameOverScreen = document.getElementById('game-over-screen');
+            clearScreen = document.getElementById('clear-screen');
+            hud = document.getElementById('hud');
+            currentScoreElement = document.getElementById('current-score');
+            finalScoreElement = document.getElementById('final-score');
+            cameraTimerElement = document.getElementById('camera-timer');
+            pauseBtn = document.getElementById('pause-btn');
+            freeCamBtn = document.getElementById('free-cam-btn');
+            jumpStatusElement = document.getElementById('jump-status');
+            dodgeWarning = document.getElementById('dodge-warning');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x020617);
+            scene.fog = new THREE.Fog(0x020617, 20, 110);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.getElementById('game-container').appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0x22d3ee, 1.2);
+            dirLight.position.set(10, 20, 10);
+            scene.add(dirLight);
+
+            create3DPlayer();
+            setupRoad();
+            setCameraPreset(0, true);
+
+            window.addEventListener('resize', onWindowResize);
+            
+            // Key Listeners
+            window.addEventListener('keydown', (e) => { 
+                if (keys.hasOwnProperty(e.key)) keys[e.key] = true;
+                if (e.code === 'Space') { e.preventDefault(); triggerJump(); }
+                if (e.code === 'Escape' && gameState === 'PLAYING') togglePause();
+            });
+            window.addEventListener('keyup', (e) => { if (keys.hasOwnProperty(e.key)) keys[e.key] = false; });
+
+            // Mouse/Touch for FreeCam
+            window.addEventListener('mousedown', (e) => { if(isFreeCam) isDragging = true; });
+            window.addEventListener('mouseup', () => { isDragging = false; });
+            window.addEventListener('mousemove', (e) => {
+                if(isDragging && isFreeCam) {
+                    mouseX += e.movementX * 0.05;
+                    mouseY -= e.movementY * 0.05;
+                    mouseY = Math.max(-Math.PI/3, Math.min(Math.PI/3, mouseY));
+                }
+            });
+
+            const handleJumpInput = (e) => {
+                if(e.target.tagName !== 'BUTTON' && gameState !== 'PAUSED') triggerJump();
+            };
+            window.addEventListener('touchstart', handleJumpInput, { passive: false });
+            window.addEventListener('mousedown', (e) => { if(!isFreeCam) handleJumpInput(e); });
+
+            animate();
+        }
+
+        function create3DPlayer() {
+            player = new THREE.Group();
+            const bodyMat = new THREE.MeshPhongMaterial({ color: 0x334155 });
+            const neonMat = new THREE.MeshPhongMaterial({ color: 0x22d3ee, emissive: 0x22d3ee, emissiveIntensity: 1 });
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1, 0.5), bodyMat);
+            torso.position.y = 1.2;
+            player.add(torso);
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), bodyMat);
+            head.position.y = 2.0;
+            player.add(head);
+            
+            const visor = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.1), neonMat);
+            visor.position.set(0, 2.05, -0.25);
+            player.add(visor);
+
+            const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.2), neonMat);
+            backpack.position.set(0, 1.2, 0.3);
+            player.add(backpack);
+
+            const legGeom = new THREE.BoxGeometry(0.25, 0.7, 0.25);
+            leftLeg = new THREE.Mesh(legGeom, bodyMat);
+            leftLeg.position.set(-0.25, 0.5, 0);
+            player.add(leftLeg);
+
+            rightLeg = new THREE.Mesh(legGeom, bodyMat);
+            rightLeg.position.set(0.25, 0.5, 0);
+            player.add(rightLeg);
+
+            const armGeom = new THREE.BoxGeometry(0.2, 0.8, 0.2);
+            leftArm = new THREE.Mesh(armGeom, bodyMat);
+            leftArm.position.set(-0.55, 1.3, 0);
+            player.add(leftArm);
+
+            rightArm = new THREE.Mesh(armGeom, bodyMat);
+            rightArm.position.set(0.55, 1.3, 0);
+            player.add(rightArm);
+
+            scene.add(player);
+
+            const shadowGeom = new THREE.CircleGeometry(0.6, 32);
+            const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4 });
+            playerShadow = new THREE.Mesh(shadowGeom, shadowMat);
+            playerShadow.rotation.x = -Math.PI / 2;
+            scene.add(playerShadow);
+        }
+
+        function setupRoad() {
+            const createSegment = (z) => {
+                const mesh = new THREE.Mesh(
+                    new THREE.PlaneGeometry(10, 100),
+                    new THREE.MeshPhongMaterial({ color: 0x0f172a, emissive: 0x0ea5e9, emissiveIntensity: 0.05 })
+                );
+                mesh.rotation.x = -Math.PI / 2;
+                mesh.position.z = z;
+                const grid = new THREE.GridHelper(100, 20, 0x22d3ee, 0x1e293b);
+                grid.rotation.x = Math.PI / 2;
+                grid.position.z = 0.05;
+                mesh.add(grid);
+                return mesh;
+            };
+            road = createSegment(-40);
+            roadSecondary = createSegment(-140);
+            scene.add(road, roadSecondary);
+        }
+
+        function triggerJump() {
+            if (gameState === 'START') startGame();
+            else if (gameState === 'PLAYING') jump();
+            else if (gameState === 'GAMEOVER') startGame();
+        }
+
+        function jump() {
+            const maxJumps = score >= 500 ? 2 : 1;
+            if (jumpCount < maxJumps) {
+                isJumping = true;
+                playerVelocityY = JUMP_FORCE;
+                jumpCount++;
+                try {
+                    jumpSound.currentTime = 0;
+                    jumpSound.play();
+                } catch(e) {}
+            }
+        }
+
+        function setCameraPreset(index, immediate = false) {
+            if(isFreeCam) return;
+            currentViewIndex = index;
+            const p = cameraPresets[index];
+            targetCameraPos.set(p.pos.x, p.pos.y, p.pos.z);
+            targetLookAt.set(p.look.x, p.look.y, p.look.z);
+            if (immediate) {
+                camera.position.copy(targetCameraPos);
+                currentLookAt.copy(targetLookAt);
+                camera.lookAt(currentLookAt);
+            }
+        }
+
+        function changeRandomCamera() {
+            if(isFreeCam) return;
+            let nextIndex;
+            do { nextIndex = Math.floor(Math.random() * cameraPresets.length); } while (nextIndex === currentViewIndex);
+            setCameraPreset(nextIndex);
+            camera.fov -= 4; 
+        }
+
+        function togglePause() {
+            if (gameState === 'PLAYING') {
+                gameState = 'PAUSED';
+                pauseScreen.classList.remove('hidden');
+            } else if (gameState === 'PAUSED') {
+                gameState = 'PLAYING';
+                pauseScreen.classList.add('hidden');
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (gameState === 'PLAYING') {
+                frame++;
+                score += 0.2;
+                speed = 0.45 + (score / 3500);
+
+                if (score >= 500 && !doubleJumpUnlocked) {
+                    doubleJumpUnlocked = true;
+                    jumpStatusElement.innerText = "Double Jump Unlocked!";
+                    jumpStatusElement.classList.add("text-yellow-400", "font-bold");
+                }
+
+                if (!isFreeCam) {
+                    cameraTimerCount++;
+                    const timeLeft = Math.ceil((CAMERA_CHANGE_INTERVAL - cameraTimerCount) / 60);
+                    cameraTimerElement.innerText = timeLeft;
+                    if (cameraTimerCount >= CAMERA_CHANGE_INTERVAL) {
+                        changeRandomCamera();
+                        cameraTimerCount = 0;
+                    }
+                }
+
+                currentScoreElement.innerText = Math.floor(score);
+                if (score >= TARGET_SCORE) clearGame();
+
+                // Road Movement
+                road.position.z += speed;
+                roadSecondary.position.z += speed;
+                if (road.position.z > 60) road.position.z = roadSecondary.position.z - 100;
+                if (roadSecondary.position.z > 60) roadSecondary.position.z = road.position.z - 100;
+
+                // Player Movement
+                if (keys.a || keys.ArrowLeft) player.position.x -= LATERAL_SPEED;
+                if (keys.d || keys.ArrowRight) player.position.x += LATERAL_SPEED;
+                player.position.x = THREE.MathUtils.clamp(player.position.x, -ROAD_WIDTH, ROAD_WIDTH);
+
+                if (isJumping) {
+                    playerVelocityY += GRAVITY;
+                    player.position.y += playerVelocityY;
+                    if (player.position.y <= 0) {
+                        player.position.y = 0; isJumping = false; playerVelocityY = 0; jumpCount = 0;
+                    }
+                } else {
+                    const angle = Math.sin(frame * 0.18) * 0.8;
+                    leftLeg.rotation.x = angle; rightLeg.rotation.x = -angle;
+                    leftArm.rotation.x = -angle; rightArm.rotation.x = angle;
+                }
+
+                playerShadow.position.set(player.position.x, 0.05, player.position.z);
+                const s = Math.max(0.2, 1 - player.position.y * 0.5);
+                playerShadow.scale.set(s, s, 1);
+
+                // Obstacle Spawning
+                const spawnRate = Math.max(25, Math.floor(65 - score/20));
+                if (frame % spawnRate === 0) {
+                    const rand = Math.random();
+                    let type, w = 1.2, h = 1.2, d = 1.2, color = 0xf472b6;
+                    
+                    if (rand < 0.15) { // Tall Obstacle (Dodge Required)
+                        type = 'tall';
+                        h = 4.5;
+                        color = 0xff3b3b;
+                    } else if (rand < 0.3) { // Wide Obstacle
+                        type = 'wide';
+                        w = 3.5;
+                    } else if (rand < 0.5) { // Moving Obstacle
+                        type = 'moving';
+                        color = 0x22d3ee;
+                    } else { // Normal Obstacle
+                        type = 'normal';
+                    }
+
+                    const obsGeom = new THREE.BoxGeometry(w, h, d);
+                    const obs = new THREE.Mesh(
+                        obsGeom,
+                        new THREE.MeshPhongMaterial({ color: color, emissive: color, emissiveIntensity: 0.5 })
+                    );
+                    
+                    const startX = (Math.random() - 0.5) * ROAD_WIDTH * 2;
+                    obs.position.set(startX, h/2, -90);
+                    obs.userData = { type, w, h, d, moveDir: Math.random() > 0.5 ? 1 : -1 };
+                    scene.add(obs);
+                    obstacles.push(obs);
+
+                    if (type === 'tall') {
+                        dodgeWarning.classList.remove('hidden');
+                        setTimeout(() => dodgeWarning.classList.add('hidden'), 1500);
+                    }
+                }
+
+                // Obstacle Logic & Collision
+                for (let i = obstacles.length - 1; i >= 0; i--) {
+                    const o = obstacles[i];
+                    o.position.z += speed;
+                    
+                    if (o.userData.type === 'moving') {
+                        o.position.x += 0.08 * o.userData.moveDir;
+                        if (Math.abs(o.position.x) > ROAD_WIDTH) o.userData.moveDir *= -1;
+                    }
+
+                    const px = player.position.x;
+                    const py = player.position.y;
+                    const pz = player.position.z;
+                    const ox = o.position.x;
+                    const oy = o.position.y;
+                    const oz = o.position.z;
+                    
+                    const hitX = Math.abs(px - ox) < (o.userData.w / 2 + 0.4);
+                    const hitY = py < (o.position.y + o.userData.h / 2) && (py + 2.5) > (o.position.y - o.userData.h / 2);
+                    const hitZ = Math.abs(pz - oz) < (o.userData.d / 2 + 0.3);
+
+                    if (hitX && hitY && hitZ) gameOver();
+                    if (o.position.z > 20) { scene.remove(o); obstacles.splice(i, 1); }
+                }
+
+                // Camera Logic
+                if (isFreeCam) {
+                    const radius = 30;
+                    camera.position.x = player.position.x + radius * Math.sin(mouseX) * Math.cos(mouseY);
+                    camera.position.z = player.position.z + radius * Math.cos(mouseX) * Math.cos(mouseY);
+                    camera.position.y = player.position.y + radius * Math.sin(mouseY) + 5;
+                    camera.lookAt(player.position.x, player.position.y + 1, player.position.z);
+                } else {
+                    camera.position.lerp(targetCameraPos, 0.05);
+                    currentLookAt.lerp(targetLookAt, 0.05);
+                    // プレイヤーのx位置にも緩やかに追従するように調整
+                    const smoothLookAt = new THREE.Vector3(player.position.x * 0.5, currentLookAt.y, currentLookAt.z);
+                    camera.lookAt(smoothLookAt);
+                    if (camera.fov < 60) camera.fov += 0.1;
+                }
+                camera.updateProjectionMatrix();
+            }
+            renderer.render(scene, camera);
+        }
+
+        function startGame() {
+            gameState = 'PLAYING';
+            score = 0; frame = 0; speed = 0.45; cameraTimerCount = 0;
+            jumpCount = 0; doubleJumpUnlocked = false; isFreeCam = false;
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            clearScreen.classList.add('hidden');
+            pauseScreen.classList.add('hidden');
+            hud.classList.remove('opacity-0');
+            pauseBtn.classList.remove('opacity-0', 'pointer-events-none');
+            dodgeWarning.classList.add('hidden');
+            
+            if(hasClearedOnce) freeCamBtn.classList.remove('hidden');
+
+            obstacles.forEach(o => scene.remove(o));
+            obstacles = [];
+            player.position.set(0, 0, 0);
+            setCameraPreset(0, true);
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            gameOverScreen.classList.remove('hidden');
+            finalScoreElement.innerText = Math.floor(score);
+            hud.classList.add('opacity-0');
+            pauseBtn.classList.add('opacity-0', 'pointer-events-none');
+            dodgeWarning.classList.add('hidden');
+        }
+
+        function clearGame() {
+            gameState = 'CLEAR';
+            hasClearedOnce = true;
+            clearScreen.classList.remove('hidden');
+            hud.classList.add('opacity-0');
+            pauseBtn.classList.add('opacity-0', 'pointer-events-none');
+            dodgeWarning.classList.add('hidden');
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // UI Listeners
+        document.getElementById('start-btn').onclick = startGame;
+        document.getElementById('restart-btn').onclick = startGame;
+        document.getElementById('pause-btn').onclick = togglePause;
+        document.getElementById('resume-btn').onclick = togglePause;
+        
+        document.getElementById('pause-to-title-btn').onclick = () => {
+            gameState = 'START';
+            pauseScreen.classList.add('hidden');
+            startScreen.classList.remove('hidden');
+            pauseBtn.classList.add('opacity-0', 'pointer-events-none');
+            hud.classList.add('opacity-0');
+        };
+
+        document.getElementById('back-to-title-btn').onclick = () => {
+            gameState = 'START';
+            clearScreen.classList.add('hidden');
+            startScreen.classList.remove('hidden');
+            pauseBtn.classList.add('opacity-0', 'pointer-events-none');
+        };
+
+        document.getElementById('free-cam-btn').onclick = () => {
+            isFreeCam = !isFreeCam;
+            if(!isFreeCam) {
+                cameraTimerCount = 0;
+                setCameraPreset(currentViewIndex);
+            }
+            freeCamBtn.classList.toggle('bg-yellow-500/40', isFreeCam);
+        };
+
+        window.onload = init;
+    </script>
+</body>
+</html>
